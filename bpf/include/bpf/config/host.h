@@ -33,3 +33,6 @@ struct vlan_filter_config {
 
 DECLARE_CONFIG(struct vlan_filter_config, vlan_filter,
 	       "VLAN IDs allowed to bypass filtering on this device")
+
+DECLARE_CONFIG(bool, enable_svc_icmp_echo_responder,
+	       "Reply to ICMP echo requests addressed to a service VIP")

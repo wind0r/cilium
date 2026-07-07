@@ -51,6 +51,8 @@ type BPFHost struct {
 	EnableRemoteNodeMasquerade bool `config:"enable_remote_node_masquerade"`
 	// Reply with ICMP to traffic to a service with no backends.
 	EnableServiceNoBackendResponse bool `config:"enable_service_no_backend_response"`
+	// Reply to ICMP echo requests addressed to a service VIP.
+	EnableSvcICMPEchoResponder bool `config:"enable_svc_icmp_echo_responder"`
 	// Enable VTEP integration.
 	EnableVTEP bool `config:"enable_vtep"`
 	// Ephemeral port range minimum.
@@ -99,7 +101,7 @@ type BPFHost struct {
 func NewBPFHost(node Node) *BPFHost {
 	return &BPFHost{false, 0x0, false, false, false, false, false, false, false, false,
 		false, false, false, false, false, false, false, false, false,
-		false, 0x0, 0xe, 0x0, false, 0x0,
+		false, false, 0x0, 0xe, 0x0, false, 0x0,
 		cast[types.MACAddr]([]byte{0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0}),
 		0x0, cast[types.V4Addr]([]byte{0x0, 0x0, 0x0, 0x0}),
 		cast[types.V6Addr]([]byte{0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0}),

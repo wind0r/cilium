@@ -1852,6 +1852,9 @@
     "enableNonDefaultDenyPolicies": {
       "type": "boolean"
     },
+    "enableSvcICMPEchoResponder": {
+      "type": "boolean"
+    },
     "enableXTSocketFallback": {
       "type": "boolean"
     },

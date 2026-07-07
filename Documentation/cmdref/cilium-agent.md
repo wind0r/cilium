@@ -195,6 +195,7 @@ cilium-agent [flags]
       --enable-service-topology[=true|false]                                 Enable support for service topology aware hints
       --enable-shared-policy[=true|false]                                    Enable shared policy map (alpha)
       --enable-standalone-dns-proxy[=true|false]                             Enables standalone DNS proxy
+      --enable-svc-icmp-echo-responder[=true|false]                          Reply to ICMP echo (ping) requests addressed to service (LoadBalancer/ClusterIP) VIPs
       --enable-tcx[=true|false]                                              Attach endpoint programs using tcx if supported by the kernel (default true)
       --enable-tracing[=true|false]                                          Enable tracing while determining policy (debugging)
       --enable-unreachable-routes[=true|false]                               Add unreachable routes on pod deletion
