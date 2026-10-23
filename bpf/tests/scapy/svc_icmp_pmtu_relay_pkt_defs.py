@@ -44,3 +44,26 @@ svc_icmp_pmtu_relay_v6_relayed = (
     IPerror6(src=v6_pod_one, dst=v6_ext_node_one) /
     TCPerror(sport=tcp_dst_one, dport=tcp_src_one)
 )
+
+## L7 flood (svc_icmp_pmtu_relay_l7.c)
+#
+# The same error for an L7 (Envoy) service VIP. The node it landed on
+# (v4_node_one) receives the original with the outer destination rewritten to
+# its own IP; the embedded packet stays untouched. The L2 header carries the
+# MACs the test's mocked FIB lookup returned for the remote node's clone.
+
+svc_icmp_pmtu_relay_l7_v4 = (
+    Ether(src=mac_one, dst=mac_two) /
+    IP(src=v4_ext_two, dst=v4_svc_one) /
+    ICMP(type="dest-unreach", code="fragmentation-needed", nexthopmtu=1400) /
+    IPerror(src=v4_svc_one, dst=v4_ext_one) /
+    TCPerror(sport=tcp_svc_two, dport=tcp_src_one)
+)
+
+svc_icmp_pmtu_relay_l7_v4_local = (
+    Ether(src=mac_zero, dst=mac_zero) /
+    IP(src=v4_ext_two, dst=v4_node_one) /
+    ICMP(type="dest-unreach", code="fragmentation-needed", nexthopmtu=1400) /
+    IPerror(src=v4_svc_one, dst=v4_ext_one) /
+    TCPerror(sport=tcp_svc_two, dport=tcp_src_one)
+)

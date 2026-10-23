@@ -173,3 +173,9 @@ func TestPrivilegedHaveMapLookupAndDelete(t *testing.T) {
 		})
 	}
 }
+
+func TestPrivilegedHaveSubprogTailCalls(t *testing.T) {
+	testutils.PrivilegedTest(t)
+
+	assert.NoError(t, HaveSubprogTailCalls())
+}

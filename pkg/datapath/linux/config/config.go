@@ -13,10 +13,15 @@ import (
 	"maps"
 	"net/netip"
 	"slices"
+	"sync"
+
+	"github.com/cilium/ebpf"
+	"github.com/cilium/ebpf/asm"
 
 	"github.com/cilium/cilium/pkg/common"
 	"github.com/cilium/cilium/pkg/datapath/config"
 	dpdef "github.com/cilium/cilium/pkg/datapath/linux/config/defines"
+	"github.com/cilium/cilium/pkg/datapath/linux/probes"
 	"github.com/cilium/cilium/pkg/datapath/linux/sysctl"
 	"github.com/cilium/cilium/pkg/defaults"
 	endpoint "github.com/cilium/cilium/pkg/endpoint/types"
@@ -60,6 +65,7 @@ type HeaderfileWriter struct {
 	nodeExtraDefineFns []dpdef.Fn
 	sysctl             sysctl.Sysctl
 	kprCfg             kpr.KPRConfig
+	floodWarnOnce      sync.Once
 }
 
 func NewHeaderfileWriter(p WriterParams) (Writer, error) {
@@ -166,6 +172,23 @@ func (h *HeaderfileWriter) writeNodeConfig(w io.Writer, cfg *config.Config, with
 
 	if h.kprCfg.KubeProxyReplacement {
 		// --- WARNING: THIS CONFIGURATION METHOD IS DEPRECATED, SEE FUNCTION DOC ---
+
+		// The service ICMP PMTU relay floods errors addressed to L7/Ingress
+		// (Envoy) VIPs to all nodes. The flood iterates the node map with
+		// bpf_for_each_map_elem(), whose callback is a subprogram inside the
+		// tail-calling bpf_host, so compile it in only where the kernel
+		// supports that. It does not depend on DSR: the datapath self-gates
+		// per service.
+		if option.Config.EnablePMTUDiscovery {
+			if probes.HaveProgramHelper(h.log, ebpf.SchedCLS, asm.FnForEachMapElem) == nil &&
+				probes.HaveSubprogTailCalls() == nil {
+				cDefinesMap["ENABLE_SVC_ICMP_PMTU_FLOOD"] = "1"
+			} else {
+				h.floodWarnOnce.Do(func() {
+					h.log.Warn("Disabled the service ICMP PMTU flood for L7 services due to missing kernel support for bpf_for_each_map_elem() with tail calls (Linux 5.13 or later; 6.0 on AArch64)")
+				})
+			}
+		}
 	}
 
 	// --- WARNING: THIS CONFIGURATION METHOD IS DEPRECATED, SEE FUNCTION DOC ---

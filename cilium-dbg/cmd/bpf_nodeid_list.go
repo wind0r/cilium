@@ -43,7 +43,7 @@ var bpfNodeIDListCmd = &cobra.Command{
 				SPI:     val.SPI,
 				Type:    "ExternalIP",
 			}
-			if val.InternalIP == 1 {
+			if val.Flags&nodemap.NodeFlagInternalIP != 0 {
 				n.Type = "InternalIP"
 			}
 			bpfNodeValueList = append(bpfNodeValueList, n)
