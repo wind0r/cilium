@@ -1552,6 +1552,52 @@ static __always_inline int nodeport_svc_lb6(struct __ctx_buff *ctx,
 				  ext_err);
 }
 
+/* See pmtu_relay_deliver_v4(). */
+static __always_inline int
+pmtu_relay_deliver_v6(struct __ctx_buff *ctx, __s8 *ext_err)
+{
+	if (CONFIG(enable_tunnel_mode)) {
+		const struct remote_endpoint_info *info;
+		void *data, *data_end;
+		struct ipv6hdr *ip6;
+
+		if (!revalidate_data(ctx, &data, &data_end, &ip6))
+			return DROP_INVALID;
+
+		info = lookup_ip6_remote_endpoint((union v6addr *)&ip6->daddr, 0);
+		if (info && info->flag_has_tunnel_ep && !info->flag_skip_tunnel) {
+			struct bpf_fib_lookup_padded fib_params = {
+				.l = {
+					.family		= AF_INET,
+					.ifindex	= ctx_get_ifindex(ctx),
+					.ipv4_src	= CONFIG(ipv4_direct_routing).be32,
+					.ipv4_dst	= info->tunnel_endpoint.ip4.be32,
+				},
+			};
+			struct ipv6_ct_tuple tuple __align_stack_8 = {
+				.nexthdr = IPPROTO_ICMPV6,
+			};
+			int ifindex = 0, ret;
+
+			ipv6_addr_copy(&tuple.saddr, (union v6addr *)&ip6->saddr);
+			ipv6_addr_copy(&tuple.daddr, (union v6addr *)&ip6->daddr);
+			ret = nodeport_add_tunnel_encap(ctx, CONFIG(ipv4_direct_routing).be32,
+							tunnel_gen_src_port_v6(&tuple), info,
+							WORLD_ID, TRACE_REASON_UNKNOWN,
+							TRACE_PAYLOAD_LEN, &ifindex,
+							bpf_htons(ETH_P_IPV6));
+			if (IS_ERR(ret))
+				return ret;
+			if (ret == CTX_ACT_REDIRECT && ifindex)
+				return ctx_redirect(ctx, ifindex, 0);
+
+			return fib_redirect(ctx, true, &fib_params, false, ext_err, &ifindex);
+		}
+	}
+	ctx_skip_nodeport_set(ctx);
+	return tail_call_internal(ctx, CILIUM_CALL_IPV6_FROM_NETDEV, ext_err);
+}
+
 /* See nodeport_lb4(). */
 static __always_inline int nodeport_lb6(struct __ctx_buff *ctx,
 					struct ipv6hdr *ip6,
@@ -1612,15 +1658,11 @@ skip_service_lookup:
 
 	/* Relay an ICMPv6 packet-too-big addressed to a service VIP to the
 	 * endpoint that must lower its PMTU; see pmtud.h. On CTX_ACT_REDIRECT the
-	 * outer destination is the DSR backend: recircle through from-netdev so
-	 * normal pod routing delivers it. */
+	 * outer destination is the backend. */
 	if (!is_svc_proto && tuple.nexthdr == IPPROTO_ICMPV6) {
 		ret = handle_icmp_svc_pmtu_v6(ctx, ip6, l4_off);
-		if (ret == CTX_ACT_REDIRECT) {
-			ctx_skip_nodeport_set(ctx);
-			return tail_call_internal(ctx, CILIUM_CALL_IPV6_FROM_NETDEV,
-						  ext_err);
-		}
+		if (ret == CTX_ACT_REDIRECT)
+			return pmtu_relay_deliver_v6(ctx, ext_err);
 		if (IS_ERR(ret))
 			return ret;
 	}
@@ -2989,6 +3031,59 @@ static __always_inline int nodeport_svc_lb4(struct __ctx_buff *ctx,
 				  ext_err);
 }
 
+/* Deliver an ICMP PMTU error that handle_icmp_svc_pmtu_v4() rewrote to a
+ * backend. In tunnel mode a backend on a remote node is only reachable over
+ * the overlay, and recircling through from-netdev would not encapsulate, so
+ * encap to its node here (as nodeport_rev_dnat_ipv4() does for replies).
+ * Local and natively routed backends recircle through from-netdev, where
+ * normal routing delivers them.
+ */
+static __always_inline int
+pmtu_relay_deliver_v4(struct __ctx_buff *ctx, __s8 *ext_err)
+{
+	if (CONFIG(enable_tunnel_mode)) {
+		const struct remote_endpoint_info *info;
+		void *data, *data_end;
+		struct iphdr *ip4;
+
+		if (!revalidate_data(ctx, &data, &data_end, &ip4))
+			return DROP_INVALID;
+
+		info = lookup_ip4_remote_endpoint(ip4->daddr, 0);
+		if (info && info->flag_has_tunnel_ep && !info->flag_skip_tunnel) {
+			struct bpf_fib_lookup_padded fib_params = {
+				.l = {
+					.family		= AF_INET,
+					.ifindex	= ctx_get_ifindex(ctx),
+					.ipv4_src	= CONFIG(ipv4_direct_routing).be32,
+					.ipv4_dst	= info->tunnel_endpoint.ip4.be32,
+				},
+			};
+			struct ipv4_ct_tuple tuple = {
+				.saddr = ip4->saddr,
+				.daddr = ip4->daddr,
+				.nexthdr = IPPROTO_ICMP,
+			};
+			int ifindex = 0, ret;
+
+			ret = nodeport_add_tunnel_encap(ctx, CONFIG(ipv4_direct_routing).be32,
+							tunnel_gen_src_port_v4(&tuple), info,
+							WORLD_ID, TRACE_REASON_UNKNOWN,
+							TRACE_PAYLOAD_LEN, &ifindex,
+							bpf_htons(ETH_P_IP));
+			if (IS_ERR(ret))
+				return ret;
+			if (ret == CTX_ACT_REDIRECT && ifindex)
+				return ctx_redirect(ctx, ifindex, 0);
+
+			/* XDP: encapsulated in place, route to the tunnel endpoint. */
+			return fib_redirect(ctx, true, &fib_params, false, ext_err, &ifindex);
+		}
+	}
+	ctx_skip_nodeport_set(ctx);
+	return tail_call_internal(ctx, CILIUM_CALL_IPV4_FROM_NETDEV, ext_err);
+}
+
 /* Main node-port entry point for host-external ingressing node-port traffic
  * which handles the case of: i) backend is local EP, ii) backend is remote EP,
  * iii) reply from remote backend EP.
@@ -3044,15 +3139,11 @@ skip_service_lookup:
 
 	/* Relay an ICMP frag-needed addressed to a service VIP to the endpoint
 	 * that must lower its PMTU; see pmtud.h. On CTX_ACT_REDIRECT the outer
-	 * destination is the DSR backend: recircle through from-netdev so normal
-	 * pod routing delivers it. */
+	 * destination is the backend. */
 	if (!is_svc_proto && ip4->protocol == IPPROTO_ICMP) {
 		ret = handle_icmp_svc_pmtu_v4(ctx, ip4, l4_off);
-		if (ret == CTX_ACT_REDIRECT) {
-			ctx_skip_nodeport_set(ctx);
-			return tail_call_internal(ctx, CILIUM_CALL_IPV4_FROM_NETDEV,
-						  ext_err);
-		}
+		if (ret == CTX_ACT_REDIRECT)
+			return pmtu_relay_deliver_v4(ctx, ext_err);
 		if (IS_ERR(ret))
 			return ret;
 	}

@@ -99,24 +99,37 @@ bpf_xdp_exit(struct __ctx_buff *ctx, const int verdict)
  * frag_not_found_world() in l4.h for the rationale.
  */
 static __always_inline __maybe_unused int
-xdp_frag_not_found_world_v4(int ret, const struct iphdr *ip4)
+xdp_frag_not_found_world_v4(struct __ctx_buff *ctx, int ret)
 {
 	const struct remote_endpoint_info *info;
+	void *data, *data_end;
+	struct iphdr *ip4;
 
 	if (ret != DROP_FRAG_NOT_FOUND)
 		return ret;
+
+	/* nodeport_lb4() can change the packet before it returns (the ICMP PMTU
+	 * relay's tunnel delivery), so reload the header. */
+	if (!revalidate_data(ctx, &data, &data_end, &ip4))
+		return DROP_INVALID;
 
 	info = lookup_ip4_remote_endpoint(ip4->saddr, 0);
 	return frag_not_found_world(ret, info ? info->sec_identity : world_ipv4_id());
 }
 
 static __always_inline __maybe_unused int
-xdp_frag_not_found_world_v6(int ret, const struct ipv6hdr *ip6)
+xdp_frag_not_found_world_v6(struct __ctx_buff *ctx, int ret)
 {
 	const struct remote_endpoint_info *info;
+	void *data, *data_end;
+	struct ipv6hdr *ip6;
 
 	if (ret != DROP_FRAG_NOT_FOUND)
 		return ret;
+
+	/* See xdp_frag_not_found_world_v4(). */
+	if (!revalidate_data(ctx, &data, &data_end, &ip6))
+		return DROP_INVALID;
 
 	info = lookup_ip6_remote_endpoint((const union v6addr *)&ip6->saddr, 0);
 	return frag_not_found_world(ret, info ? info->sec_identity : world_ipv6_id());
@@ -143,7 +156,7 @@ int tail_lb_ipv4(struct __ctx_buff *ctx)
 		ret = nodeport_lb4(ctx, ip4, UNKNOWN_ID, &punt_to_stack,
 				   &ext_err, &is_dsr);
 		if (IS_ERR(ret))
-			ret = xdp_frag_not_found_world_v4(ret, ip4);
+			ret = xdp_frag_not_found_world_v4(ctx, ret);
 	}
 
 out:
@@ -209,7 +222,7 @@ int tail_lb_ipv6(struct __ctx_buff *ctx)
 
 		ret = nodeport_lb6(ctx, ip6, UNKNOWN_ID, &punt_to_stack, &ext_err, &is_dsr);
 		if (IS_ERR(ret)) {
-			ret = xdp_frag_not_found_world_v6(ret, ip6);
+			ret = xdp_frag_not_found_world_v6(ctx, ret);
 			goto drop_err;
 		}
 	}

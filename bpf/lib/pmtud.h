@@ -73,9 +73,9 @@ pmtu_relay_ratelimited(__u16 rev_nat_index)
  *
  * @l4_off: offset of the (outer) ICMP header.
  *
- * Returns CTX_ACT_REDIRECT (rewritten to the DSR backend; the caller recircles
- * it through from-netdev), CTX_ACT_OK (not ours / not applicable -> caller keeps
- * its default handling), or a DROP_* code.
+ * Returns CTX_ACT_REDIRECT (rewritten to the backend; the caller delivers it),
+ * CTX_ACT_OK (not ours / not applicable -> caller keeps its default handling),
+ * or a DROP_* code.
  */
 static __always_inline int
 handle_icmp_svc_pmtu_v4(struct __ctx_buff *ctx, struct iphdr *ip4, int l4_off)
@@ -184,9 +184,11 @@ handle_icmp_svc_pmtu_v4(struct __ctx_buff *ctx, struct iphdr *ip4, int l4_off)
 	backend = __lb4_lookup_backend(backend_id);
 	if (!backend)
 		return CTX_ACT_OK;
-	/* Backends behind DSR encapsulation are not natively routable from this
-	 * node, so recircling can only deliver to a local backend. */
-	if (CONFIG(dsr_cfg).dispatch_mode != DSR_DISPATCH_OPT &&
+	/* Backends behind IPIP dispatch are not natively routable from this
+	 * node, so the relay can only deliver to a local backend. (Geneve
+	 * dispatch implies tunnel mode, where pmtu_relay_deliver_v4()
+	 * encapsulates to a remote backend's node.) */
+	if (CONFIG(dsr_cfg).dispatch_mode == DSR_DISPATCH_IPIP &&
 	    !__lookup_ip4_endpoint(backend->address))
 		return CTX_ACT_OK;
 
@@ -246,9 +248,8 @@ handle_icmp_svc_pmtu_v4(struct __ctx_buff *ctx, struct iphdr *ip4, int l4_off)
 
 	update_metrics(ctx_full_len(ctx), METRIC_EGRESS, REASON_MTU_ERROR_MSG);
 
-	/* The outer destination now points at the backend: the caller recircles
-	 * through from-netdev, where normal pod routing delivers to the backend
-	 * (local endpoint or remote node). */
+	/* The outer destination now points at the backend; the caller delivers
+	 * it (pmtu_relay_deliver_v4()). */
 	return CTX_ACT_REDIRECT;
 }
 
@@ -374,7 +375,7 @@ handle_icmp_svc_pmtu_v6(struct __ctx_buff *ctx, struct ipv6hdr *ip6, int l4_off)
 	if (!backend)
 		return CTX_ACT_OK;
 	ipv6_addr_copy(&backend_addr, (union v6addr *)&backend->address);
-	if (CONFIG(dsr_cfg).dispatch_mode != DSR_DISPATCH_OPT &&
+	if (CONFIG(dsr_cfg).dispatch_mode == DSR_DISPATCH_IPIP &&
 	    !__lookup_ip6_endpoint(&backend_addr))
 		return CTX_ACT_OK;	/* see the IPv4 path */
 
